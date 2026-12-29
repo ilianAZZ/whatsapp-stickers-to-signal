@@ -90,13 +90,14 @@ The script sees what WhatsApp has on your Mac, so a sticker that is only on your
 
 ## How it works
 
-```mermaid
-flowchart LR
-  A[WhatsApp for Mac] -->|export_whatsapp.py| B[WebP and Lottie files]
-  B -->|sticker-convert| C[PNG and APNG files]
-  C -->|stickers.py| D[Your selection]
-  D -->|upload_signal.py| E[Signal pack]
-```
+| Step | Script | Result |
+| --- | --- | --- |
+| 1. Export | `export_whatsapp.py` | Your stickers as WebP and Lottie files |
+| 2. Convert | `sticker-convert` | PNG and APNG files that Signal accepts |
+| 3. Pick | `stickers.py` | A `selection-*` folder |
+| 4. Upload | `upload_signal.py` | A pack to install in Signal |
+
+`stickers.py` runs all four.
 
 **Export.** WhatsApp for Mac keeps its data in `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared`:
 
