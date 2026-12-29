@@ -1,0 +1,8 @@
+# Your stickers, and the link of your pack, stay on your Mac
+work/
+selection-*/
+export/
+signal-link.txt
+
+__pycache__/
+.DS_Store
