@@ -5,7 +5,7 @@ Nothing here uses a real account. Set TEST_SIGNAL=1 to also start the installed 
 import base64, hashlib, hmac, http.server, io, json, os, re, subprocess, sys, threading, time, urllib.request, zipfile
 from pathlib import Path
 
-import anyio, httpx, pytest
+import anyio, httpx, psutil, pytest
 from cryptography.hazmat.primitives import hashes, padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -53,20 +53,26 @@ const start = Date.now(), modules = {
   WAWebUserPrefsMeUser: { getMaybeMePnUser: () => Date.now() - start > 1500 ? { user: 1 } : null },
   WAWebSchemaFavoriteStickers: { getFavoriteStickersTable: table([{ sticker: rows[0] }, { sticker: rows[1], isFavorite: false }]).getTable },
   WAWebSchemaRecentStickers: { getRecentStickersTable: table([{ sticker: rows[0] }, { sticker: { ...rows[1], mediaKey: bytes(rows[1].mediaKey).buffer } }]).getTable },
-  WAWebSchemaMessage: { getMessageTable: table([{ rowId: 1, type: 'chat' }, { rowId: 2, type: 'sticker', ...rows[2] }, { rowId: 3, type: 'sticker', ...rows[3] }]).getTable },
-  WAWebDBMessageSerialization: { messageFromDbRow: r => r } };
+  WAWebSchemaMessage: { getMessageTable: table([{ rowId: 1, type: 'chat' }, { rowId: 2, type: 'sticker', ...rows[2] }, { rowId: 3, type: 'sticker', ...rows[3] },
+    { rowId: 4, type: 'sticker', ...rows[4] }, { rowId: 5, type: 'sticker', ...rows[5] }]).getTable },
+  WAWebDBMessageSerialization: { messageFromDbRow: r => r },
+  WAWebMediaStore: { LruMediaStore: { get: async hash => hash === rows[3].filehash ? bytes(rows[3].file).buffer : null } },
+  WAWebStickerModel: { StickerModel: class { constructor(s) { this.hash = s.filehash }
+    async downloadMedia() { if (this.hash !== rows[4].filehash) throw Error('gone');
+      this.mediaObject = { mediaBlob: { forceToBlob: () => new Blob([bytes(rows[4].file)]) } } } } } };
 window.require = name => modules[name];
 </script>"""
 
 
 def test_whatsapp_web(tmp_path, monkeypatch):
-    files, rows, media = [f.read_bytes() for f in sorted(STICKERS.iterdir())], [], {}
+    files, rows, media = [f.read_bytes() for f in sorted(STICKERS.iterdir())] + [b"RIFF from the phone", b"RIFF lost"], [], {}
     for n, data in enumerate(files):
         key = os.urandom(32)
         media[f"{export.MEDIA}/v/{n}?oe=1"] = encrypt(data, key)
-        rows.append({"directPath": f"/v/{n}?oe=1", "mediaKey": base64.b64encode(key).decode(), "mimetype": "image/webp",
+        rows.append({"directPath": f"/v/{n}?oe=1", "mediaKey": base64.b64encode(key).decode(), "mimetype": "image/webp", "file": base64.b64encode(data).decode(),
                      "filehash": base64.b64encode(hashlib.sha256(data).digest()).decode()})
-    del media[f"{export.MEDIA}/v/3?oe=1"]   # a link that expired
+    for n in (3, 4, 5):   # expired links: one file is still in the cache, one comes from the phone, one is lost
+        del media[f"{export.MEDIA}/v/{n}?oe=1"]
 
     class Page(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_): pass
@@ -87,7 +93,7 @@ def test_whatsapp_web(tmp_path, monkeypatch):
     out = export.Stickers()
     export.from_web(out, common.find_browser(), tmp_path / "profile", False, settle=3, timeout=60)
     server.shutdown()
-    assert [(d == f, s) for (d, _, _, s), f in zip(out.found.values(), files)] == [(True, "favorites"), (True, "recents"), (True, "chats")]
+    assert {d: s for d, _, _, s in out.found.values()} == dict(zip(files[:5], ("favorites", "recents", "chats", "chats", "chats")))
     assert len(out.failed) == 1
 
 
@@ -145,7 +151,9 @@ def test_whole_chain(tmp_path):
         assert json.loads((folder / "emoji.txt").read_text(encoding="utf-8")) == {"001": "🐱", "003": "🌞"}
         assert all(f.stat().st_size <= 300_000 for f in folder.glob("*png"))
     finally:
-        p.terminate()
+        for child in psutil.Process(p.pid).children(recursive=True):   # uv starts Python as a child
+            child.kill()
+        p.kill()
 
 
 @pytest.mark.skipif(not os.environ.get("TEST_SIGNAL"), reason="starts Signal Desktop")

@@ -37,7 +37,7 @@ class Stickers:
 
     def fetch(self, url, key, mime, source):
         try:
-            self.add(download(url, key), source, ext=".was" if mime == "application/was" else ".webp")
+            self.add(download(url, key), source, ext=extension(mime))
         except Exception as e:
             self.failed.append(str(e))
 
@@ -49,6 +49,10 @@ def emoji_of(data):
         return (json.loads(m.group(0)).get("emojis") or [""])[0] if m else ""
     except ValueError:
         return ""
+
+
+def extension(mime):
+    return ".was" if mime == "application/was" else ".webp"
 
 
 def get(url):
@@ -144,12 +148,14 @@ def from_app(out, root, only_favorites):
 LOGGED_IN = "(() => { try { return !!window.require('WAWebUserPrefsMeUser').getMaybeMePnUser() } catch { return false } })()"
 READ = """(async () => {
   const base64 = v => typeof v === 'string' || v == null ? v : btoa(String.fromCharCode(...new Uint8Array(v.buffer ? v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength) : v)));
-  const row = (s, source) => ({ source, mime: s.mimetype, path: s.directPath, key: base64(s.mediaKey), hash: base64(s.filehash) });
+  const row = (s, source) => ({ source, mime: s.mimetype, path: s.directPath, key: base64(s.mediaKey),
+    hash: base64(s.filehash), enc: base64(s.encFilehash) });
   const favorites = await window.require('WAWebSchemaFavoriteStickers').getFavoriteStickersTable().all();
   const recents = await window.require('WAWebSchemaRecentStickers').getRecentStickersTable().all();
   const found = [...favorites.filter(f => f.isFavorite !== false).map(f => row(f.sticker, 'favorites')),
                  ...recents.map(r => row(r.sticker, 'recents'))];
-  if (__CHATS__) {
+  let error = null;
+  if (__CHATS__) try {
     const messages = window.require('WAWebSchemaMessage').getMessageTable();
     const { messageFromDbRow } = window.require('WAWebDBMessageSerialization');
     for (let last = -Infinity; ;) {
@@ -158,9 +164,30 @@ READ = """(async () => {
       last = rows[rows.length - 1].rowId;
       found.push(...rows.filter(r => r.type === 'sticker').map(r => row(messageFromDbRow(r), 'chats')).reverse());
     }
-  }
-  return found.filter(s => s.path && s.key);
+  } catch (e) { error = String(e) }
+  return { found: found.filter(s => s.path && s.key), error };
 })()"""
+# Links expire after 30 days. WhatsApp Web may still have the file in its cache, or get it back from the phone.
+RESCUE = """Promise.all(__STICKERS__.map(async s => {
+  const late = new Promise(done => setTimeout(done, 20000));
+  const find = async () => {
+    const store = window.require('WAWebMediaStore').LruMediaStore;
+    const cached = await store.get(s.hash);
+    if (cached) return cached;
+    const { StickerModel } = window.require('WAWebStickerModel');
+    const sticker = new StickerModel({ id: s.hash, filehash: s.hash, encFilehash: s.enc, directPath: s.path, mediaKey: s.key, mimetype: s.mime });
+    await sticker.downloadMedia(true);
+    const blob = sticker.mediaObject?.mediaBlob?.forceToBlob?.();
+    return await store.get(s.hash) ?? await blob?.arrayBuffer();
+  };
+  try {
+    const data = await Promise.race([find(), late]);
+    if (!data) return null;
+    let text = '';
+    for (const byte of new Uint8Array(data)) text += String.fromCharCode(byte);
+    return btoa(text);
+  } catch { return null }
+}))"""
 
 
 def from_web(out, browser, profile, only_favorites, settle=20, timeout=600):
@@ -169,7 +196,7 @@ def from_web(out, browser, profile, only_favorites, settle=20, timeout=600):
     profile.mkdir(parents=True, exist_ok=True)
     app = App([browser, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", f"--app={WEB_URL}"])
     read, end = READ.replace("__CHATS__", "false" if only_favorites else "true"), time.time() + timeout
-    rows, since, asked = None, time.time(), False
+    rows, since, start, logged, settled = None, 0, time.time(), None, settle
     try:
         while True:
             time.sleep(2)
@@ -182,30 +209,60 @@ def from_web(out, browser, profile, only_favorites, settle=20, timeout=600):
                 continue
             try:
                 if not app.js(pages[0], LOGGED_IN):
-                    if not asked and time.time() - since > 8:
+                    if settled == settle and time.time() - start > 8:
                         say("Scan the QR code with your phone: WhatsApp > Linked devices > Link a device")
-                        asked = True
+                        settled = settle * 2   # a first link needs more time to receive the history
                     continue
-                new = app.js(pages[0], read, timeout=120) or []
+                logged = logged or time.time()
+                new = app.js(pages[0], read, timeout=120)
             except (OSError, websocket.WebSocketException):
                 continue   # the page is reloading
             except RuntimeError as e:
-                if time.time() - since > 60:
+                if logged and time.time() - logged > 60:
                     raise RuntimeError(f"WhatsApp Web changed, this script needs an update. {e}")
                 continue
+            if new["error"] and time.time() - logged < 60:
+                continue   # the messages are still locked just after the start
+            new, error = new["found"], new["error"]
             # The history arrives little by little after a first link: wait until nothing new shows up.
             if rows is None or len(new) != len(rows):
                 rows, since = new, time.time()
                 say(f"WhatsApp Web: {len(rows)} stickers seen so far...")
-            elif time.time() - since > settle:
+            elif time.time() - since > settled:
                 break
+        if error:
+            say(f"The stickers of your chats could not be read ({error[:150]}). Going on with the favorites and recent ones.")
+        unique = {}
+        for r in rows:   # favorites first, then recent ones, then chats
+            unique.setdefault(r["hash"], r)
+        expired = web_files(out, unique.values())
+        if expired:
+            say(f"{len(expired)} links expired, asking WhatsApp Web for these stickers (keep your phone on)...")
+        for i in range(0, len(expired), 8):
+            batch = expired[i:i + 8]
+            try:
+                files = app.js(pages[0], RESCUE.replace("__STICKERS__", json.dumps(batch)), timeout=60) or []
+            except (OSError, RuntimeError, websocket.WebSocketException):
+                files = []
+            for n, r in enumerate(batch):
+                data = files[n] if n < len(files) else None
+                if data:
+                    out.add(base64.b64decode(data), r["source"], ext=extension(r["mime"]))
+                else:
+                    out.failed.append("no longer available")
     finally:
         app.close()
-    seen = set()
+
+
+def web_files(out, rows):
+    """Download the stickers whose link still works, and return the others."""
+    expired = []
     for r in rows:
-        if r["hash"] not in seen:
-            seen.add(r["hash"])
-            out.fetch(MEDIA + r["path"], base64.b64decode(r["key"]), r["mime"], r["source"])
+        try:
+            out.add(download(MEDIA + r["path"], base64.b64decode(r["key"])), r["source"], ext=extension(r["mime"]))
+        except Exception:
+            expired.append(r)
+    return expired
 
 
 # --- A folder, or an exported chat ------------------------------------------
@@ -266,7 +323,7 @@ def main():
     write(out, o.out, o.default_emoji, o.sources)
     say(f"{len(out.found)} stickers written to {o.out}")
     if out.failed:
-        say(f"{len(out.failed)} old ones not recovered: {out.failed[0]} (usually, the link expired on WhatsApp's side)")
+        say(f"{len(out.failed)} old ones not recovered: {out.failed[0]} (links expire after 30 days on WhatsApp's side)")
 
 
 if __name__ == "__main__":

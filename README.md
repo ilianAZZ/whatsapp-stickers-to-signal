@@ -6,8 +6,8 @@
 
 **Move your WhatsApp stickers to Signal in one go: export them, pick the ones you want on a local page, and send them as a Signal sticker pack.**
 
-![macOS](https://img.shields.io/badge/macOS-only-1b1d1c)
-![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3a5bd9)
+![macOS, Windows, Linux](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-1b1d1c)
+[![Tests](https://github.com/ilianAZZ/whatsapp-stickers-to-signal/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/ilianAZZ/whatsapp-stickers-to-signal/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-1faa59)](LICENSE)
 
 <picture>
@@ -19,19 +19,27 @@
 
 ## What it does
 
-- **Finds your stickers** in the WhatsApp Mac app: favorites, recent ones, installed packs, and those received in your chats. You do not have to forward them to a group or open WhatsApp Web.
+- **Finds your stickers** in WhatsApp: favorites, recent ones, and those received in your chats. You do not have to forward them one by one to a group.
 - **Converts them** to what Signal accepts, animated stickers included.
-- **Lets you choose** on a page that runs on your Mac, with an emoji for each sticker.
+- **Lets you choose** on a page that runs on your computer, with an emoji for each sticker.
 - **Uploads the pack** to Signal and opens it in Signal Desktop, ready to install.
 
 ## Requirements
 
-- macOS
-- [WhatsApp for Mac](https://www.whatsapp.com/download), linked to your phone
-- [Signal Desktop](https://signal.org/download/) in `/Applications`, linked to your phone
-- [uv](https://docs.astral.sh/uv/), which installs Python and the dependencies by itself: `brew install uv`
+- [Signal Desktop](https://signal.org/download/), linked to your phone
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs Python and the dependencies by itself
+- WhatsApp, read in one of these ways:
 
-Last tested with WhatsApp 27.1.19 and Signal Desktop 8.39.3.
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| [WhatsApp for Mac](https://www.whatsapp.com/download): nothing to scan, installed packs included | Default | | |
+| WhatsApp Web, in Chrome, Chromium, Edge, Brave or Vivaldi: scan a QR code once | Yes | Default | Default |
+| A folder of stickers, or a chat exported as `.zip` | Yes | Yes | Yes |
+
+The WhatsApp app for Windows encrypts its files, so the script uses WhatsApp Web there too.
+
+> [!NOTE]
+> The WhatsApp Web route is new. It was tested on the real page with made-up stickers, but not yet with a linked account. Please [open an issue](https://github.com/ilianAZZ/whatsapp-stickers-to-signal/issues) if it does not find your stickers.
 
 ## Usage
 
@@ -41,10 +49,11 @@ cd whatsapp-stickers-to-signal
 uv run stickers.py
 ```
 
-1. The stickers are exported and converted. This can take a few minutes when there are many animated ones.
-2. The picker opens in your browser. Click the stickers you want, then set their emoji, the pack title and the author.
-3. Click **Send to Signal** and confirm. Signal Desktop closes, reopens and closes again during the upload: leave it alone for about a minute.
-4. Signal comes back on your new pack. Click **Install**.
+1. On Windows and Linux, WhatsApp Web opens in its own window. The first time, scan the QR code: **WhatsApp > Linked devices > Link a device**. The window closes by itself.
+2. The stickers are exported and converted. This can take a few minutes when there are many animated ones.
+3. The picker opens in your browser. Click the stickers you want, then set their emoji, the pack title and the author.
+4. Click **Send to Signal** and confirm. Signal Desktop closes, reopens and closes again during the upload: leave it alone for about a minute.
+5. Signal comes back on your new pack. Click **Install**.
 
 <img src="assets/confirm.png" alt="The confirmation shown before the pack is sent to Signal" width="640">
 
@@ -53,11 +62,27 @@ uv run stickers.py
 
 ### Options
 
-| Command | What it does |
+| Option | What it does |
 | --- | --- |
-| `uv run stickers.py` | Export, convert, then open the picker |
-| `uv run stickers.py --resume` | Reopen the last conversion, with your last selection ticked |
-| `uv run stickers.py --dry-run` | Same picker, but **Send to Signal** only checks the stickers |
+| `--resume` | Reopen the last conversion, with your last selection ticked |
+| `--dry-run` | Same picker, but **Send to Signal** only checks the stickers |
+| `--source app` or `web` | Read WhatsApp for Mac, or WhatsApp Web. By default, the best one for your system |
+| `--stickers PATH` | Use a folder of stickers, or a chat exported as `.zip`, instead of WhatsApp |
+| `--whatsapp PATH` | Data folder of WhatsApp for Mac |
+| `--browser PATH` | Browser used for WhatsApp Web |
+| `--browser-profile PATH` | Where the WhatsApp Web session is kept |
+| `--signal PATH` | Signal Desktop, if it is not found: a program, a `.app`, an AppImage, or `flatpak` |
+| `--signal-profile PATH` | Data folder of Signal Desktop, if you moved it |
+| `--output PATH` | Where to keep the converted stickers and your selections |
+| `--title`, `--author`, `--default-emoji` | What the picker proposes for the pack |
+
+For example:
+
+```bash
+uv run stickers.py --stickers "WhatsApp Chat.zip" --signal ~/Apps/signal-desktop.AppImage
+```
+
+To keep your settings, copy `config.example.toml` to `config.toml` and edit it. An option given on the command line wins over the file.
 
 **Folder only** in the picker saves your selection to a `selection-*` folder without touching Signal. You can then add the images by hand in Signal Desktop (**File > Create/upload sticker pack**), or upload the folder later:
 
@@ -68,22 +93,22 @@ uv run upload_signal.py selection-20260101-120000 --title "My stickers" --author
 To only get the original files out of WhatsApp:
 
 ```bash
-uv run export_whatsapp.py my-stickers --packs --chats
+uv run export_whatsapp.py my-stickers
 ```
 
 ## A sticker is missing
 
-The script sees what WhatsApp has on your Mac, so a sticker that is only on your phone does not show up. Try one of these, then run `uv run stickers.py` again:
+WhatsApp deletes the files from its servers after about 30 days. After that, the script depends on what is still on your computer, or on what WhatsApp Web can get back from your phone. Try one of these, then run the script again:
 
-- add it to your favorites on your phone, since favorites sync to the Mac;
-- open the chat that contains it in WhatsApp for Mac, so that it gets downloaded;
-- open the sticker panel in WhatsApp for Mac, which downloads the installed packs.
-
-`not recovered (link expired on WhatsApp's side)` means the sticker was seen in an old chat, but WhatsApp no longer serves the file and it is not on your Mac.
+- send the sticker to yourself, or add it to your favorites on your phone;
+- on a Mac, open the chat that contains it in WhatsApp, and open the sticker panel to download the installed packs;
+- with WhatsApp Web, keep your phone on and connected during the export;
+- export a chat with its media from your phone, and use `--stickers` with the `.zip` file. On Android, you can also copy the `WhatsApp Stickers` folder from `Android/media/com.whatsapp/WhatsApp/Media`.
 
 ## Privacy
 
-- **WhatsApp data is only read**, never changed. Stickers missing from your Mac are downloaded from WhatsApp's own servers.
+- **WhatsApp data is only read**, never changed. Missing stickers are downloaded from WhatsApp's own servers.
+- **The WhatsApp Web session** stays on your computer, in the `.whatsapp-web` folder, so that you only scan the QR code once. Whoever has this folder can read your chats. To end it, remove the device in **WhatsApp > Linked devices** and delete the folder.
 - **Your Signal credentials** are needed to upload a pack. The script reads them from your own Signal Desktop, keeps them in memory, and sends them to `chat.signal.org` only. They are never printed or saved.
 - **The picker** listens on `127.0.0.1` only, and stops with Ctrl+C.
 - **Anyone who has the link of a pack can see all of it**, and so can people you send one of its stickers to. The link is kept in `signal-link.txt`, in your selection folder. Think twice before you upload stickers showing people you know.
@@ -99,15 +124,16 @@ The script sees what WhatsApp has on your Mac, so a sticker that is only on your
 
 `stickers.py` runs all four.
 
-**Export.** WhatsApp for Mac keeps its data in `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared`:
+**Export.** Both ways of reading WhatsApp give the same thing: files, or a link and the key to decrypt them (HKDF-SHA256, then AES-256-CBC with an HMAC check).
 
-| Stickers | Where |
-| --- | --- |
-| Favorites | `AppState/*/AppState.sqlite`, `favoriteSticker` entries (protobuf) |
-| Recent ones and installed packs | `Sticker.sqlite`, files in `stickers/` |
-| Received in chats | `ChatStorage.sqlite`, files in `Message/Media/` |
+| Stickers | WhatsApp for Mac, in `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared` | WhatsApp Web, tables of the page |
+| --- | --- | --- |
+| Favorites | `AppState/*/AppState.sqlite`, `favoriteSticker` entries (protobuf) | `favorite-stickers` |
+| Recent ones | `Sticker.sqlite`, files in `stickers/` | `recent-stickers` |
+| Installed packs | `Sticker.sqlite`, files in `stickers/` | Not read |
+| Received in chats | `ChatStorage.sqlite`, files in `Message/Media/` | `message` |
 
-When a file is not on the Mac, it is downloaded and decrypted with the media key stored next to it (HKDF-SHA256, then AES-256-CBC with an HMAC check). WhatsApp's animated `.was` stickers are zipped Lottie animations, exported as `.tgs`.
+WhatsApp Web runs in a browser started with a local debugging port, and its own code reads the tables. WhatsApp's animated `.was` stickers are zipped Lottie animations, exported as `.tgs`.
 
 **Convert.** [sticker-convert](https://github.com/laggykiller/sticker-convert) brings each sticker within Signal's limits: 512 x 512 pixels, 300 KB, and 3 seconds for animations. Long or detailed animations lose some sharpness to fit.
 
@@ -117,12 +143,18 @@ When a file is not on the Mac, it is downloaded and decrypted with the media key
 
 | Message | What to do |
 | --- | --- |
-| `No WhatsApp data found` | Install WhatsApp for Mac, link your phone, and open the sticker panel once |
-| `Operation not permitted` or `unable to open database file` | Allow your terminal in System Settings > Privacy & Security > Full Disk Access |
+| `No WhatsApp data in ...` | On a Mac, install WhatsApp, link your phone, and open the sticker panel once. Or use `--source web` |
+| `Operation not permitted` or `unable to open database file` | On a Mac, allow your terminal in System Settings > Privacy & Security > Full Disk Access |
+| `Signal Desktop not found`, `No Chrome, Chromium...` | Give the path with `--signal` or `--browser` |
 | `Credentials not found` | Open Signal Desktop and check that it is linked to your phone |
-| `Signal does not close` | Quit Signal with Cmd+Q, then try again |
+| `Signal is still running` | Quit Signal: File > Exit, or Cmd+Q on a Mac. It may still be in the system tray |
+| `WhatsApp Web changed` | Look for a newer version of this script, or open an issue |
 
-The script relies on how both apps store their data, so an update can break it. If that happens, please [open an issue](https://github.com/ilianAZZ/whatsapp-stickers-to-signal/issues) with the message and your app versions. Do not attach your stickers, your databases or your pack link.
+The script relies on how WhatsApp and Signal store their data, so an update can break it. If that happens, please [open an issue](https://github.com/ilianAZZ/whatsapp-stickers-to-signal/issues) with the message and your app versions. Do not attach your stickers, your databases or your pack link.
+
+## Tests
+
+The tests run on macOS, Windows and Linux, and start the real Signal Desktop on an empty profile. No account is used. The command is at the top of `tests/test_stickers.py`.
 
 ## Credits and license
 
