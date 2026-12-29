@@ -1,0 +1,21 @@
+# Copy this file to config.toml and keep the lines you need.
+# On Windows, write paths between single quotes: 'C:\Users\me\Signal.exe'
+
+# --- WhatsApp
+# source = "web"                      # auto (default), app (WhatsApp for Mac), web (WhatsApp Web)
+# stickers = "~/Downloads/chat.zip"   # a folder of stickers or an exported chat, instead of WhatsApp
+# whatsapp = "~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared"
+# browser = '/usr/bin/chromium'       # Chrome, Chromium, Edge, Brave or Vivaldi
+# browser-profile = "~/.whatsapp-web" # where the WhatsApp Web session is kept
+
+# --- Signal
+# signal = '/Applications/Signal Beta.app'   # or "flatpak"
+# signal-profile = "~/signal-data"
+
+# --- Pack
+# title = "My stickers"
+# author = "Me"
+# default-emoji = "😀"
+
+# --- Files
+# output = "~/Pictures/signal-stickers"

@@ -1,8 +1,10 @@
-# Your stickers, and the link of your pack, stay on your Mac
+# Your stickers, your settings, the link of your pack and your WhatsApp Web session stay on your computer
 work/
 selection-*/
 export/
 signal-link.txt
+config.toml
+.whatsapp-web/
 
 __pycache__/
 .DS_Store

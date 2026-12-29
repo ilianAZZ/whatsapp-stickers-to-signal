@@ -1,0 +1,41 @@
+name: Tests
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"   # Signal Desktop and the browsers change often
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install Signal Desktop (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsS https://updates.signal.org/desktop/apt/keys.asc | gpg --dearmor | sudo tee /usr/share/keyrings/signal-desktop-keyring.gpg > /dev/null
+          echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/signal-desktop-keyring.gpg] https://updates.signal.org/desktop/apt xenial main' | sudo tee /etc/apt/sources.list.d/signal.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq signal-desktop xvfb
+      - name: Install Signal Desktop (macOS)
+        if: runner.os == 'macOS'
+        run: brew install --cask signal
+      - name: Install Signal Desktop (Windows)
+        if: runner.os == 'Windows'
+        run: choco install signal -y --no-progress
+      - name: Test
+        shell: bash
+        env:
+          TEST_SIGNAL: "1"
+          PYTHONUTF8: "1"
+        run: >
+          ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+          uv run --no-project --python 3.12 --with pytest --with cryptography --with websocket-client --with psutil --with anyio
+          --with "signalstickers-client-fork-laggykiller~=3.3.0.post2"
+          pytest tests -v --durations=5
