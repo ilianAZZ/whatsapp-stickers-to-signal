@@ -39,3 +39,21 @@ jobs:
           uv run --no-project --python 3.12 --with pytest --with cryptography --with websocket-client --with psutil --with anyio
           --with "signalstickers-client-fork-laggykiller~=3.3.0.post2"
           pytest tests -v --durations=5
+
+  whatsapp-for-windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install WhatsApp
+        run: winget install --id 9NKSQGP7F2NH --source msstore --accept-package-agreements --accept-source-agreements --disable-interactivity
+      - name: Test
+        shell: bash
+        env:
+          TEST_WHATSAPP: "1"
+          PYTHONUTF8: "1"
+        run: >
+          uv run --no-project --python 3.12 --with pytest --with cryptography --with websocket-client --with psutil --with anyio
+          --with "signalstickers-client-fork-laggykiller~=3.3.0.post2"
+          python tests/normal_user.py -m pytest tests -v -s -p no:cacheprovider -k whatsapp_for_windows

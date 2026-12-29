@@ -69,6 +69,17 @@ def find_browser(path=None):
     return found
 
 
+def find_whatsapp(path=None):
+    """WhatsApp for Windows: its program, and the address that opens it like the Start menu does. None if not installed."""
+    if path:
+        return executable(path), executable(path)
+    script = ("$p = Get-AppxPackage 5319275A.WhatsAppDesktop; if ($p) { $a = @((Get-AppxPackageManifest $p).Package.Applications.Application)[0]; "
+              "Join-Path $p.InstallLocation $a.Executable; 'shell:AppsFolder\\' + $p.PackageFamilyName + '!' + $a.Id }")
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}   # the one of PowerShell 7 confuses this older one
+    found = subprocess.run(["powershell", "-NoProfile", "-Command", script], env=env, capture_output=True, text=True).stdout.split("\n")
+    return (found[0].strip(), found[1].strip()) if len(found) > 1 else None
+
+
 def open_path(path):
     if WINDOWS:
         os.startfile(path)
@@ -76,13 +87,17 @@ def open_path(path):
         subprocess.run(["open" if MAC else "xdg-open", str(path)], check=False)
 
 
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 class App:
     """A Chromium or Electron app started with a local debugging port."""
 
     def __init__(self, command):
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            self.port = s.getsockname()[1]
+        self.port = free_port()
         self.proc = subprocess.Popen([command[0], *command[1:], f"--remote-debugging-port={self.port}"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -127,17 +142,61 @@ class App:
                 return result["result"]["value"]
         return None
 
-    def close(self, wait=30):
-        """Close it normally. True once it has stopped."""
+    def close_browser(self):
         import websocket
         try:
             url = json.load(urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/version", timeout=3))["webSocketDebuggerUrl"]
             self.call(url, ("Browser.close", {}))
+            return True
         except (OSError, ValueError, KeyError, websocket.WebSocketException):
-            if not WINDOWS:   # there, terminate() is a forced stop
-                self.proc.terminate()
+            return False
+
+    def close(self, wait=30):
+        """Close it normally. True once it has stopped."""
+        if not self.close_browser() and not WINDOWS:   # there, terminate() is a forced stop
+            self.proc.terminate()
         try:
             self.proc.wait(wait)
         except subprocess.TimeoutExpired:
             return False
+        return True
+
+
+def ask_to_quit(pid):
+    """Ask a Windows app to save and quit, like an installer or a shutdown does. Closing its window could leave it near the clock."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class Process(c.Structure):
+        _fields_ = [("pid", w.DWORD), ("started", w.FILETIME)]
+
+    kernel, manager = c.WinDLL("kernel32"), c.WinDLL("rstrtmgr")
+    kernel.OpenProcess.restype = w.HANDLE
+    handle = w.HANDLE(kernel.OpenProcess(0x1000, False, pid))   # query only
+    process, unused, session = Process(pid), [w.FILETIME() for _ in range(3)], w.DWORD()
+    known = kernel.GetProcessTimes(handle, c.byref(process.started), *map(c.byref, unused))
+    kernel.CloseHandle(handle)
+    if known and not manager.RmStartSession(c.byref(session), 0, c.create_unicode_buffer(33)):
+        manager.RmRegisterResources(session, 0, None, 1, c.byref(process), 0, None)
+        manager.RmShutdown(session, 0, None)   # 0: never forced
+        manager.RmEndSession(session)
+
+
+class WebViewApp(App):
+    """A Windows app whose window is a web page (WebView2), started with a local debugging port. Nothing is saved in its settings."""
+
+    def __init__(self, program):
+        self.port = free_port()
+        name = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
+        arguments = f"{os.environ.get(name, '')} --remote-debugging-port={self.port}".strip()
+        self.proc = subprocess.Popen([program], env={**os.environ, name: arguments}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def close(self, wait=10):
+        ask_to_quit(self.proc.pid)
+        try:
+            self.proc.wait(wait)
+        except subprocess.TimeoutExpired:
+            self.close_browser()    # the page saves its data and stops,
+            time.sleep(2)
+            self.proc.terminate()   # so what is left is only an empty window
         return True

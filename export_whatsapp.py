@@ -1,23 +1,23 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["cryptography", "websocket-client>=1.8"]
+# dependencies = ["cryptography", "psutil", "websocket-client>=1.8"]
 # ///
 """Export your WhatsApp stickers to a folder. Nothing is changed in WhatsApp.
 
   uv run export_whatsapp.py OUT_DIR                    best source for this computer
-  uv run export_whatsapp.py OUT_DIR --source app       WhatsApp for Mac, read from its files
-  uv run export_whatsapp.py OUT_DIR --source web       WhatsApp Web, on any system: scan a QR code once
+  uv run export_whatsapp.py OUT_DIR --source app       the WhatsApp app installed on this Mac or Windows computer
+  uv run export_whatsapp.py OUT_DIR --source web       WhatsApp Web, on any system: links a new device with a QR code
   uv run export_whatsapp.py OUT_DIR --stickers PATH    a folder of stickers, or a chat exported as .zip
 """
-import argparse, base64, gzip, hashlib, hmac, io, json, re, sqlite3, sys, time, urllib.request, zipfile
+import argparse, base64, gzip, hashlib, hmac, io, json, os, re, sqlite3, sys, time, urllib.request, zipfile
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes, padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from common import MAC, App, find_browser, say
+from common import MAC, WINDOWS, App, WebViewApp, ask_to_quit, find_browser, find_whatsapp, say
 
 HERE = Path(__file__).resolve().parent
 MAC_DATA = Path.home() / "Library/Group Containers/group.net.whatsapp.WhatsApp.shared"
@@ -104,7 +104,7 @@ def proto(b):
     return out
 
 
-def from_app(out, root, only_favorites):
+def from_mac(out, root, only_favorites):
     if not (root / "Sticker.sqlite").exists():
         raise RuntimeError(f"No WhatsApp data in {root}. Install WhatsApp for Mac, link your phone, and open the sticker "
                            "panel once. Or use --source web")
@@ -143,7 +143,7 @@ def from_app(out, root, only_favorites):
             out.fetch(url or "", k.get(1) if len(k.get(1, b"")) == 32 else k.get(2, b""), mime, "chats")
 
 
-# --- WhatsApp Web -----------------------------------------------------------
+# --- WhatsApp for Windows and WhatsApp Web: the same page ---------------------
 
 LOGGED_IN = "(() => { try { return !!window.require('WAWebUserPrefsMeUser').getMaybeMePnUser() } catch { return false } })()"
 READ = """(async () => {
@@ -167,7 +167,7 @@ READ = """(async () => {
   } catch (e) { error = String(e) }
   return { found: found.filter(s => s.path && s.key), error };
 })()"""
-# Links expire after 30 days. WhatsApp Web may still have the file in its cache, or get it back from the phone.
+# Links expire after 30 days. WhatsApp may still have the file in its cache, or get it back from the phone.
 RESCUE = """Promise.all(__STICKERS__.map(async s => {
   const late = new Promise(done => setTimeout(done, 20000));
   const find = async () => {
@@ -191,67 +191,120 @@ RESCUE = """Promise.all(__STICKERS__.map(async s => {
 
 
 def from_web(out, browser, profile, only_favorites, settle=20, timeout=600):
-    """Open WhatsApp Web in a browser profile of its own, and read the stickers it knows about."""
-    import websocket
+    """Open WhatsApp Web in a browser profile of its own."""
     profile.mkdir(parents=True, exist_ok=True)
     app = App([browser, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", f"--app={WEB_URL}"])
-    read, end = READ.replace("__CHATS__", "false" if only_favorites else "true"), time.time() + timeout
-    rows, since, start, logged, settled = None, 0, time.time(), None, settle
     try:
-        while True:
-            time.sleep(2)
-            if time.time() > end:
-                raise RuntimeError("WhatsApp Web was not ready in time. Try again, it remembers the QR code scan.")
-            pages = [p for p in app.pages() if p["url"].startswith(WEB_URL)]
-            if not pages:
-                if app.proc.poll() is not None:
-                    raise RuntimeError("The browser was closed before the end.")
-                continue
-            try:
-                if not app.js(pages[0], LOGGED_IN):
-                    if settled == settle and time.time() - start > 8:
-                        say("Scan the QR code with your phone: WhatsApp > Linked devices > Link a device")
-                        settled = settle * 2   # a first link needs more time to receive the history
-                    continue
-                logged = logged or time.time()
-                new = app.js(pages[0], read, timeout=120)
-            except (OSError, websocket.WebSocketException):
-                continue   # the page is reloading
-            except RuntimeError as e:
-                if logged and time.time() - logged > 60:
-                    raise RuntimeError(f"WhatsApp Web changed, this script needs an update. {e}")
-                continue
-            if new["error"] and time.time() - logged < 60:
-                continue   # the messages are still locked just after the start
-            new, error = new["found"], new["error"]
-            # The history arrives little by little after a first link: wait until nothing new shows up.
-            if rows is None or len(new) != len(rows):
-                rows, since = new, time.time()
-                say(f"WhatsApp Web: {len(rows)} stickers seen so far...")
-            elif time.time() - since > settled:
-                break
-        if error:
-            say(f"The stickers of your chats could not be read ({error[:150]}). Going on with the favorites and recent ones.")
-        unique = {}
-        for r in rows:   # favorites first, then recent ones, then chats
-            unique.setdefault(r["hash"], r)
-        expired = web_files(out, unique.values())
-        if expired:
-            say(f"{len(expired)} links expired, asking WhatsApp Web for these stickers (keep your phone on)...")
-        for i in range(0, len(expired), 8):
-            batch = expired[i:i + 8]
-            try:
-                files = app.js(pages[0], RESCUE.replace("__STICKERS__", json.dumps(batch)), timeout=60) or []
-            except (OSError, RuntimeError, websocket.WebSocketException):
-                files = []
-            for n, r in enumerate(batch):
-                data = files[n] if n < len(files) else None
-                if data:
-                    out.add(base64.b64decode(data), r["source"], ext=extension(r["mime"]))
-                else:
-                    out.failed.append("no longer available")
+        read_page(out, app, "Scan the QR code with your phone: WhatsApp > Linked devices > Link a device", only_favorites, settle, timeout)
     finally:
         app.close()
+
+
+def whatsapp_running(program):
+    """The WhatsApp processes, without the one that only waits for notifications."""
+    import psutil
+    for p in psutil.process_iter():
+        try:
+            if p.name() == Path(program).name and not any("BGTask" in a for a in p.cmdline()):
+                yield p
+        except psutil.Error:
+            pass
+
+
+def quit_whatsapp(program, timeout=180):
+    """Ask WhatsApp to quit; never force it, its database could be in use."""
+    start, asked = time.time(), False
+    while running := list(whatsapp_running(program)):
+        for p in running:
+            ask_to_quit(p.pid)   # again each time: it does not answer while it starts
+        if time.time() - start > 15 and not asked:
+            say("WhatsApp is still running. Quit it: right-click its icon near the clock > Quit. The script then goes on by itself.")
+            asked = True
+        if time.time() - start > timeout:
+            raise RuntimeError("WhatsApp is still running. Quit it and try again.")
+        time.sleep(1)
+
+
+def from_windows(out, whatsapp, only_favorites, settle=20, timeout=600):
+    """Restart WhatsApp for Windows with a debugging port, read its page, then put it back as it was."""
+    import ctypes
+    if ctypes.windll.shell32.IsUserAnAdmin():
+        raise RuntimeError("Windows does not allow this from an administrator terminal. Open a normal one and try again.")
+    program, address = whatsapp
+    was_open = any(whatsapp_running(program))
+    say("WhatsApp closes and reopens while its stickers are read, leave it alone until then.")
+    quit_whatsapp(program)
+    app = WebViewApp(program)
+    try:
+        start = time.time()
+        while not app.pages():
+            if time.time() - start > 60:
+                raise RuntimeError("WhatsApp does not let the script read its page. Update it from the Microsoft Store, or use --source web")
+            time.sleep(1)
+        read_page(out, app, "Link WhatsApp to your phone in the window that opened", only_favorites, settle, timeout)
+    finally:
+        app.close()
+        if was_open:
+            os.startfile(address)
+
+
+def read_page(out, app, login, only_favorites, settle, timeout):
+    """Read the stickers that the page of WhatsApp knows about."""
+    import websocket
+    read, end = READ.replace("__CHATS__", "false" if only_favorites else "true"), time.time() + timeout
+    rows, since, start, logged, settled = None, 0, time.time(), None, settle
+    while True:
+        time.sleep(2)
+        if time.time() > end:
+            raise RuntimeError("WhatsApp was not ready in time. Try again, it stays linked to your phone.")
+        pages = [p for p in app.pages() if p["url"].startswith(WEB_URL)]
+        if not pages:
+            if app.proc.poll() is not None:
+                raise RuntimeError("WhatsApp was closed before the end.")
+            continue
+        try:
+            if not app.js(pages[0], LOGGED_IN):
+                if settled == settle and time.time() - start > 8:
+                    say(login)
+                    settled = settle * 2   # a first link needs more time to receive the history
+                continue
+            logged = logged or time.time()
+            new = app.js(pages[0], read, timeout=120)
+        except (OSError, websocket.WebSocketException):
+            continue   # the page is reloading
+        except RuntimeError as e:
+            if logged and time.time() - logged > 60:
+                raise RuntimeError(f"WhatsApp changed, this script needs an update. {e}")
+            continue
+        if new["error"] and time.time() - logged < 60:
+            continue   # the messages are still locked just after the start
+        new, error = new["found"], new["error"]
+        # The history arrives little by little after a first link: wait until nothing new shows up.
+        if rows is None or len(new) != len(rows):
+            rows, since = new, time.time()
+            say(f"WhatsApp: {len(rows)} stickers seen so far...")
+        elif time.time() - since > settled:
+            break
+    if error:
+        say(f"The stickers of your chats could not be read ({error[:150]}). Going on with the favorites and recent ones.")
+    unique = {}
+    for r in rows:   # favorites first, then recent ones, then chats
+        unique.setdefault(r["hash"], r)
+    expired = web_files(out, unique.values())
+    if expired:
+        say(f"{len(expired)} links expired, asking WhatsApp for these stickers (keep your phone on)...")
+    for i in range(0, len(expired), 8):
+        batch = expired[i:i + 8]
+        try:
+            files = app.js(pages[0], RESCUE.replace("__STICKERS__", json.dumps(batch)), timeout=60) or []
+        except (OSError, RuntimeError, websocket.WebSocketException):
+            files = []
+        for n, r in enumerate(batch):
+            data = files[n] if n < len(files) else None
+            if data:
+                out.add(base64.b64decode(data), r["source"], ext=extension(r["mime"]))
+            else:
+                out.failed.append("no longer available")
 
 
 def web_files(out, rows):
@@ -302,7 +355,7 @@ def main():
     a.add_argument("out", type=Path)
     a.add_argument("--source", choices=("auto", "app", "web"), default="auto")
     a.add_argument("--stickers", type=Path, help="a folder of stickers, or a chat exported as .zip")
-    a.add_argument("--whatsapp", type=Path, default=MAC_DATA, help="data folder of WhatsApp for Mac")
+    a.add_argument("--whatsapp", type=Path, help="data folder of WhatsApp for Mac, or program of WhatsApp for Windows")
     a.add_argument("--browser", help="path of the browser used for WhatsApp Web")
     a.add_argument("--browser-profile", type=Path, default=HERE / ".whatsapp-web", help="where the WhatsApp Web session is kept")
     a.add_argument("--favorites", action="store_true", help="favorites only")
@@ -311,11 +364,17 @@ def main():
     o = a.parse_args()
     if o.out.exists() and any(o.out.iterdir()):
         raise RuntimeError(f"{o.out} is not empty, choose a new folder")
-    out, root = Stickers(), o.whatsapp.expanduser()
+    out, root = Stickers(), (o.whatsapp or MAC_DATA).expanduser()
+    windows_app = find_whatsapp(o.whatsapp) if WINDOWS and not o.stickers and o.source != "web" else None
     if o.stickers:
         from_path(out, o.stickers.expanduser())
+    elif windows_app:
+        from_windows(out, windows_app, o.favorites)
+    elif o.source == "app" and not MAC:
+        raise RuntimeError("Install WhatsApp from the Microsoft Store and link your phone, or use --source web" if WINDOWS else
+                           "There is no WhatsApp app for Linux, use --source web")
     elif o.source == "app" or o.source == "auto" and MAC and (root / "Sticker.sqlite").exists():
-        from_app(out, root, o.favorites)
+        from_mac(out, root, o.favorites)
     else:
         from_web(out, find_browser(o.browser), o.browser_profile.expanduser().resolve(), o.favorites)
     if not out.found:

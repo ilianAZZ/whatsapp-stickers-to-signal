@@ -2,9 +2,9 @@
 # On Windows, write paths between single quotes: 'C:\Users\me\Signal.exe'
 
 # --- WhatsApp
-# source = "web"                      # auto (default), app (WhatsApp for Mac), web (WhatsApp Web)
+# source = "web"                      # auto (default), app (the WhatsApp app, on Mac and Windows), web (WhatsApp Web)
 # stickers = "~/Downloads/chat.zip"   # a folder of stickers or an exported chat, instead of WhatsApp
-# whatsapp = "~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared"
+# whatsapp = "~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared"   # on Windows, the path of WhatsApp.Root.exe
 # browser = '/usr/bin/chromium'       # Chrome, Chromium, Edge, Brave or Vivaldi
 # browser-profile = "~/.whatsapp-web" # where the WhatsApp Web session is kept
 

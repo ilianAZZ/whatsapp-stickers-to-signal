@@ -19,7 +19,7 @@
 
 ## What it does
 
-- **Finds your stickers** in WhatsApp: favorites, recent ones, and those received in your chats. You do not have to forward them one by one to a group.
+- **Finds your stickers** in the WhatsApp app you already use, on Mac and Windows: favorites, recent ones, and those received in your chats. There is no QR code to scan, and no need to forward them one by one to a group.
 - **Converts them** to what Signal accepts, animated stickers included.
 - **Lets you choose** on a page that runs on your computer, with an emoji for each sticker.
 - **Uploads the pack** to Signal and opens it in Signal Desktop, ready to install.
@@ -32,14 +32,12 @@
 
 | | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| [WhatsApp for Mac](https://www.whatsapp.com/download): nothing to scan, installed packs included | Default | | |
-| WhatsApp Web, in Chrome, Chromium, Edge, Brave or Vivaldi: scan a QR code once | Yes | Default | Default |
+| The [WhatsApp app](https://www.whatsapp.com/download), linked to your phone | Default | Default | Does not exist |
+| WhatsApp Web, in Chrome, Chromium, Edge, Brave or Vivaldi: links a new device with a QR code | Yes | Yes | Default |
 | A folder of stickers, or a chat exported as `.zip` | Yes | Yes | Yes |
 
-The WhatsApp app for Windows encrypts its files, so the script uses WhatsApp Web there too.
-
 > [!NOTE]
-> The WhatsApp Web route is new. It was tested on the real page with made-up stickers, but not yet with a linked account. Please [open an issue](https://github.com/ilianAZZ/whatsapp-stickers-to-signal/issues) if it does not find your stickers.
+> The Mac route has been used for real. The Windows app and WhatsApp Web routes are new: they were tested with the real app and the real page, but with made-up stickers and no linked account. Please [open an issue](https://github.com/ilianAZZ/whatsapp-stickers-to-signal/issues) if it does not find your stickers.
 
 ## Usage
 
@@ -49,7 +47,10 @@ cd whatsapp-stickers-to-signal
 uv run stickers.py
 ```
 
-1. On Windows and Linux, WhatsApp Web opens in its own window. The first time, scan the QR code: **WhatsApp > Linked devices > Link a device**. The window closes by itself.
+1. The script reads WhatsApp:
+   - **Mac:** nothing to do.
+   - **Windows:** WhatsApp closes, reopens for about a minute, then comes back as it was. Leave it alone until then.
+   - **Linux:** WhatsApp Web opens in its own window. The first time, scan the QR code: **WhatsApp > Linked devices > Link a device**.
 2. The stickers are exported and converted. This can take a few minutes when there are many animated ones.
 3. The picker opens in your browser. Click the stickers you want, then set their emoji, the pack title and the author.
 4. Click **Send to Signal** and confirm. Signal Desktop closes, reopens and closes again during the upload: leave it alone for about a minute.
@@ -66,9 +67,9 @@ uv run stickers.py
 | --- | --- |
 | `--resume` | Reopen the last conversion, with your last selection ticked |
 | `--dry-run` | Same picker, but **Send to Signal** only checks the stickers |
-| `--source app` or `web` | Read WhatsApp for Mac, or WhatsApp Web. By default, the best one for your system |
+| `--source app` or `web` | Read the WhatsApp app, or WhatsApp Web. By default, the app if it is installed |
 | `--stickers PATH` | Use a folder of stickers, or a chat exported as `.zip`, instead of WhatsApp |
-| `--whatsapp PATH` | Data folder of WhatsApp for Mac |
+| `--whatsapp PATH` | On a Mac, the data folder of WhatsApp. On Windows, its program, if it is not found |
 | `--browser PATH` | Browser used for WhatsApp Web |
 | `--browser-profile PATH` | Where the WhatsApp Web session is kept |
 | `--signal PATH` | Signal Desktop, if it is not found: a program, a `.app`, an AppImage, or `flatpak` |
@@ -98,17 +99,18 @@ uv run export_whatsapp.py my-stickers
 
 ## A sticker is missing
 
-WhatsApp deletes the files from its servers after about 30 days. After that, the script depends on what is still on your computer, or on what WhatsApp Web can get back from your phone. Try one of these, then run the script again:
+WhatsApp deletes the files from its servers after about 30 days. After that, the script depends on what is still on your computer, or on what WhatsApp can get back from your phone. Try one of these, then run the script again:
 
 - send the sticker to yourself, or add it to your favorites on your phone;
 - on a Mac, open the chat that contains it in WhatsApp, and open the sticker panel to download the installed packs;
-- with WhatsApp Web, keep your phone on and connected during the export;
+- on Windows and with WhatsApp Web, keep your phone on and connected during the export;
 - export a chat with its media from your phone, and use `--stickers` with the `.zip` file. On Android, you can also copy the `WhatsApp Stickers` folder from `Android/media/com.whatsapp/WhatsApp/Media`.
 
 ## Privacy
 
 - **WhatsApp data is only read**, never changed. Missing stickers are downloaded from WhatsApp's own servers.
-- **The WhatsApp Web session** stays on your computer, in the `.whatsapp-web` folder, so that you only scan the QR code once. Whoever has this folder can read your chats. To end it, remove the device in **WhatsApp > Linked devices** and delete the folder.
+- **On Windows, WhatsApp runs with a local debugging port** while it is read, which other programs of your computer could use during that time. It is then restarted without it, and no setting is changed.
+- **The WhatsApp Web session**, if you use that route, stays on your computer, in the `.whatsapp-web` folder, so that you only scan the QR code once. Whoever has this folder can read your chats. To end it, remove the device in **WhatsApp > Linked devices** and delete the folder.
 - **Your Signal credentials** are needed to upload a pack. The script reads them from your own Signal Desktop, keeps them in memory, and sends them to `chat.signal.org` only. They are never printed or saved.
 - **The picker** listens on `127.0.0.1` only, and stops with Ctrl+C.
 - **Anyone who has the link of a pack can see all of it**, and so can people you send one of its stickers to. The link is kept in `signal-link.txt`, in your selection folder. Think twice before you upload stickers showing people you know.
@@ -124,16 +126,16 @@ WhatsApp deletes the files from its servers after about 30 days. After that, the
 
 `stickers.py` runs all four.
 
-**Export.** Both ways of reading WhatsApp give the same thing: files, or a link and the key to decrypt them (HKDF-SHA256, then AES-256-CBC with an HMAC check).
+**Export.** All the ways of reading WhatsApp give the same thing: files, or a link and the key to decrypt them (HKDF-SHA256, then AES-256-CBC with an HMAC check).
 
-| Stickers | WhatsApp for Mac, in `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared` | WhatsApp Web, tables of the page |
+| Stickers | WhatsApp for Mac, in `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared` | WhatsApp for Windows and WhatsApp Web, tables of the page |
 | --- | --- | --- |
 | Favorites | `AppState/*/AppState.sqlite`, `favoriteSticker` entries (protobuf) | `favorite-stickers` |
 | Recent ones | `Sticker.sqlite`, files in `stickers/` | `recent-stickers` |
 | Installed packs | `Sticker.sqlite`, files in `stickers/` | Not read |
 | Received in chats | `ChatStorage.sqlite`, files in `Message/Media/` | `message` |
 
-WhatsApp Web runs in a browser started with a local debugging port, and its own code reads the tables. WhatsApp's animated `.was` stickers are zipped Lottie animations, exported as `.tgs`.
+WhatsApp for Windows encrypts its files, but its window is the WhatsApp Web page, shown by WebView2. The script starts the app with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=...`, [a setting documented by Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/debug-visual-studio-code), and the page's own code reads the tables. WhatsApp Web is read the same way, in a browser. WhatsApp's animated `.was` stickers are zipped Lottie animations, exported as `.tgs`.
 
 **Convert.** [sticker-convert](https://github.com/laggykiller/sticker-convert) brings each sticker within Signal's limits: 512 x 512 pixels, 300 KB, and 3 seconds for animations. Long or detailed animations lose some sharpness to fit.
 
@@ -145,16 +147,19 @@ WhatsApp Web runs in a browser started with a local debugging port, and its own 
 | --- | --- |
 | `No WhatsApp data in ...` | On a Mac, install WhatsApp, link your phone, and open the sticker panel once. Or use `--source web` |
 | `Operation not permitted` or `unable to open database file` | On a Mac, allow your terminal in System Settings > Privacy & Security > Full Disk Access |
+| `Windows does not allow this from an administrator terminal` | Open a normal terminal: WebView2 ignores the debugging port of apps started as administrator |
+| `WhatsApp does not let the script read its page` | Update WhatsApp from the Microsoft Store. Or use `--source web` |
+| `WhatsApp is still running` | On Windows, right-click the WhatsApp icon near the clock, then **Quit** |
 | `Signal Desktop not found`, `No Chrome, Chromium...` | Give the path with `--signal` or `--browser` |
 | `Credentials not found` | Open Signal Desktop and check that it is linked to your phone |
 | `Signal is still running` | Quit Signal: File > Exit, or Cmd+Q on a Mac. It may still be in the system tray |
-| `WhatsApp Web changed` | Look for a newer version of this script, or open an issue |
+| `WhatsApp changed` | Look for a newer version of this script, or open an issue |
 
 The script relies on how WhatsApp and Signal store their data, so an update can break it. If that happens, please [open an issue](https://github.com/ilianAZZ/whatsapp-stickers-to-signal/issues) with the message and your app versions. Do not attach your stickers, your databases or your pack link.
 
 ## Tests
 
-The tests run on macOS, Windows and Linux, and start the real Signal Desktop on an empty profile. No account is used. The command is at the top of `tests/test_stickers.py`.
+The tests run on macOS, Windows and Linux, and start the real Signal Desktop on an empty profile. On Windows, they also read made-up stickers from the real WhatsApp app. No account is used. The command is at the top of `tests/test_stickers.py`.
 
 ## Credits and license
 

@@ -1,7 +1,8 @@
 """uv run --with pytest --with cryptography --with websocket-client --with psutil --with anyio \\
      --with "signalstickers-client-fork-laggykiller~=3.3.0.post2" pytest tests
 
-Nothing here uses a real account. Set TEST_SIGNAL=1 to also start the installed Signal Desktop on an empty profile."""
+Nothing here uses a real account. Set TEST_SIGNAL=1 to also start the installed Signal Desktop on an empty profile.
+Set TEST_WHATSAPP=1 to also start the installed WhatsApp for Windows: only on a test machine, it writes made-up stickers in the app."""
 import base64, hashlib, hmac, http.server, io, json, os, re, subprocess, sys, threading, time, urllib.request, zipfile
 from pathlib import Path
 
@@ -168,3 +169,42 @@ def test_signal_desktop(tmp_path, monkeypatch):
     monkeypatch.setattr(upload, "App", lambda command: apps.append(real(command)) or apps[-1])
     assert upload.credentials([*signal, *extra], tmp_path / "profile") == ["fake.2", "fake"]
     assert apps[-1].proc.poll() is not None
+
+
+# Made-up favorite and recent stickers, written by the app's own code. It is not linked to a phone, so its chats stay locked.
+SEED = """(async () => {
+  const [favorite, recent] = __ROWS__, r = window.require;
+  await r('WAWebSchemaFavoriteStickers').getFavoriteStickersTable().bulkCreateOrReplace([{ id: favorite.filehash, timestamp: 1, sticker: favorite, isFavorite: true }]);
+  await r('WAWebSchemaRecentStickers').getRecentStickersTable().bulkCreateOrReplace([{ id: recent.filehash, timestamp: 1, weight: 1, sticker: recent }]);
+  for (const [name, member] of [['WAWebSchemaMessage', 'getMessageTable'], ['WAWebDBMessageSerialization', 'messageFromDbRow'],
+                                ['WAWebMediaStore', 'LruMediaStore'], ['WAWebStickerModel', 'StickerModel'], ['WAWebUserPrefsMeUser', 'getMaybeMePnUser']])
+    if (!r(name)[member]) throw Error(name + ' has no ' + member);
+  return await __READ__;
+})()"""
+
+
+@pytest.mark.skipif(not os.environ.get("TEST_WHATSAPP"), reason="starts WhatsApp for Windows")
+def test_whatsapp_for_windows(monkeypatch):
+    """With WhatsApp already open: it is closed, read, and opened again."""
+    program, address = export.find_whatsapp()
+    first = subprocess.Popen([program])   # not from the Start menu: on CI it would run as administrator, out of our reach
+    time.sleep(10)
+    assert first.pid in [p.pid for p in export.whatsapp_running(program)]
+    rows, media = [], {}
+    for n, name in enumerate(("cat", "heart")):
+        key, data = os.urandom(32), (STICKERS / f"{name}.webp").read_bytes()
+        media[f"{export.MEDIA}/v/{n}"] = encrypt(data, key)
+        rows.append({"directPath": f"/v/{n}", "mediaKey": base64.b64encode(key).decode(), "mimetype": "image/webp",
+                     "filehash": base64.b64encode(hashlib.sha256(data).digest()).decode()})
+        rows[-1].update(id=rows[-1]["filehash"], type="sticker")
+    monkeypatch.setattr(export, "get", lambda url: media[url])
+    monkeypatch.setattr(export, "LOGGED_IN", "true")
+    monkeypatch.setattr(export, "READ", SEED.replace("__ROWS__", json.dumps(rows)).replace("__READ__", export.READ))
+    apps, real = [], export.WebViewApp
+    monkeypatch.setattr(export, "WebViewApp", lambda command: apps.append(real(command)) or apps[-1])
+    out = export.Stickers()
+    export.from_windows(out, (program, address), only_favorites=True, settle=3, timeout=90)
+    assert [s for _, _, _, s in out.found.values()] == ["favorites", "recents"]
+    assert apps[0].proc.poll() is not None and not apps[0].pages()
+    time.sleep(10)
+    assert first.poll() is not None and any(export.whatsapp_running(program)) and not apps[0].pages()
